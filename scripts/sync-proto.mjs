@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 // Pinned to a commit rather than a branch: the schema this client is typed
 // against must not change underneath it when upstream pushes to main.
 const REPO = "barnowlsnest/stratus";
-const REF = "7989fea3a0e80a5c6da0fbf3f9a490268c0d0f30";
+const REF = "befade49f248ebaec27600f5faef74994902ade7";
 const SOURCE_PATH = "proto/stratus/v1/stratus.proto";
 
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");

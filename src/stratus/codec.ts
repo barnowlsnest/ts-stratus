@@ -24,6 +24,7 @@ export interface WireStreamInfo {
     range?: WireRange | null;
     cachedRecords?: string;
     fsRecords?: string;
+    maxRangeRecords?: string;
 }
 
 export interface WireOutputRecord {
@@ -128,6 +129,7 @@ export function decodeStreamInfo(wire: WireStreamInfo | null | undefined): Strea
         range: decodeRange(wire?.range),
         cachedRecords: decodeUint64(wire?.cachedRecords),
         fsRecords: decodeUint64(wire?.fsRecords),
+        maxRangeRecords: decodeUint64(wire?.maxRangeRecords),
     };
 }
 

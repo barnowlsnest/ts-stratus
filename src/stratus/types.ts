@@ -7,6 +7,8 @@ export interface StreamInfo {
     range: Range;
     cachedRecords: bigint;
     fsRecords: bigint;
+    /** The most records one `readRange` may return; a longer range is refused with `INVALID_ARGUMENT`. */
+    maxRangeRecords: bigint;
 }
 
 export interface InputRecord {
