@@ -50,7 +50,7 @@ before(async () => {
             return;
         }
 
-        callback(null, { info: { range: { start: "1", end: "3" }, cachedRecords: "3", fsRecords: "3" } });
+        callback(null, { info: { range: { start: "1", end: "3" }, cachedRecords: "3", fsRecords: "3", maxRangeRecords: "128" } });
     };
 
     const readOffset: ServerStreaming = (call) => {
@@ -97,7 +97,12 @@ for (const tc of cases) {
         try {
             if (tc.authorized) {
                 const actual = await client.getStreamInfo({ deadlineMs: 2_000 });
-                assert.deepEqual(actual.range, { start: 1n, end: 3n });
+                assert.deepEqual(actual, {
+                    range: { start: 1n, end: 3n },
+                    cachedRecords: 3n,
+                    fsRecords: 3n,
+                    maxRangeRecords: 128n,
+                });
                 return;
             }
 

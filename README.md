@@ -81,6 +81,9 @@ The client passes these through from the server unchanged:
 - `readOffset(start, max)` yields nothing for a `max` of `1`, and yields `max - 1` records when it
   catches up with the tail. To get exactly `n` while tailing, ask for `n + 1` and `break` after `n`.
 - `add` rejects a record of 4 MiB or more, from gRPC's default receive limit on the server.
+- `readRange(start, end)` rejects a `start` or `end` of `0`, and a range that still holds more than
+  `getStreamInfo().maxRangeRecords` records (default 128) once trimmed to the stream, with
+  `INVALID_ARGUMENT`. Nothing is read; split a longer range into several calls.
 
 ### Authentication and TLS
 

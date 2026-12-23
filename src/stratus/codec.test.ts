@@ -65,12 +65,14 @@ test("decodeStreamInfo mirrors a live GetStreamInfo payload", () => {
         range: { start: "0", end: "0" },
         cachedRecords: "0",
         fsRecords: "1",
+        maxRangeRecords: "128",
     });
 
     assert.deepEqual(info, {
         range: { start: 0n, end: 0n },
         cachedRecords: 0n,
         fsRecords: 1n,
+        maxRangeRecords: 128n,
     });
 });
 
