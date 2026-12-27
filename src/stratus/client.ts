@@ -10,29 +10,37 @@ import {
     decodeRange,
     decodeRecords,
     decodeStreamInfo,
+    decodeTimePage,
     encodeDuration,
+    encodeEndTimestamp,
     encodeInputRecord,
+    encodeTimestamp,
     encodeUint64,
 } from "./codec.ts";
 import type {
     WireAddResponse,
     WireDeleteResponse,
     WireDuration,
+    WireFindByTimeResponse,
     WireGetStreamInfoResponse,
     WireInputRecord,
     WireReadResponse,
     WireReconcileCacheResponse,
+    WireTimestamp,
 } from "./codec.ts";
 import type {
     AddResult,
     CallOptions,
     DeleteResult,
+    FindByTimeOptions,
     InputRecord,
     OutputRecord,
     Range,
     ReadOffsetOptions,
     ReadRangeOptions,
     StreamInfo,
+    Time,
+    TimePage,
     Uint64,
 } from "./types.ts";
 
@@ -84,6 +92,12 @@ interface WireReadOffsetRequest extends WireTopicRequest {
     timeout?: WireDuration;
 }
 
+interface WireFindByTimeRequest extends WireTopicRequest {
+    start: WireTimestamp;
+    end?: WireTimestamp;
+    token: string;
+}
+
 interface WireDeleteRequest extends WireTopicRequest {
     endId: string;
 }
@@ -108,6 +122,11 @@ interface StreamServiceClient extends grpc.Client {
         request: WireReadRangeRequest,
         options: grpc.CallOptions,
         callback: UnaryCallback<WireReadResponse>,
+    ): grpc.ClientUnaryCall;
+    FindByTime(
+        request: WireFindByTimeRequest,
+        options: grpc.CallOptions,
+        callback: UnaryCallback<WireFindByTimeResponse>,
     ): grpc.ClientUnaryCall;
     Delete(
         request: WireDeleteRequest,
@@ -177,6 +196,12 @@ export interface StratusClient {
         endId: Uint64,
         options?: ReadRangeOptions,
     ): Promise<OutputRecord[]>;
+    /**
+     * Returns the records the server wrote from `start` to `options.end`, both
+     * included, one page per call. Without an `end`, every record since `start`.
+     * Needs stratus v1.14.0; an older server fails with `UNIMPLEMENTED`.
+     */
+    findByTime(start: Time, options?: FindByTimeOptions): Promise<TimePage>;
     /** Server-streaming follow. Yields records as they land; `break` cancels the RPC. */
     readOffset(
         startId: Uint64,
@@ -382,6 +407,27 @@ export function createStratusClient(
             });
 
             return decodeRecords(response.records);
+        },
+
+        async findByTime(start, callOptions) {
+            const request: WireFindByTimeRequest = {
+                ...toTopicRequest(callOptions),
+                start: encodeTimestamp(start, "start"),
+                token: callOptions?.token ?? "",
+            };
+
+            if (callOptions?.end !== undefined) {
+                request.end = encodeEndTimestamp(callOptions.end);
+            }
+
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
+            const response = await callUnary<WireFindByTimeResponse>((callback) => {
+                client.FindByTime(request, grpcOptions, callback);
+            });
+
+            return decodeTimePage(response);
         },
 
         async *readOffset(startId, maxRecords, callOptions) {

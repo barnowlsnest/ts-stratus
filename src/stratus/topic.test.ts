@@ -101,6 +101,7 @@ before(async () => {
     server.addService(service, {
         Add: add,
         ReadOffset: readOffset,
+        FindByTime: onTopic(() => ({ records: [] })),
         ReadRange: onTopic((records) => ({ records })),
         Delete: onTopic((records) => ({ deletedRecords: rangeOf(records), streamRecords: rangeOf([]) })),
         GetStreamInfo: onTopic((records) => ({ info: { range: rangeOf(records) } })),
@@ -160,6 +161,7 @@ const calls: { name: string; call: (options: CallOptions) => Promise<unknown> }[
     { name: "reconcileCache", call: (options) => client.reconcileCache(options) },
     { name: "add", call: (options) => client.add([record("x")], options) },
     { name: "readRange", call: (options) => client.readRange(1n, 1n, options) },
+    { name: "findByTime", call: (options) => client.findByTime(1n, options) },
     { name: "readOffset", call: tail },
     { name: "deleteUpTo", call: (options) => client.deleteUpTo(1n, options) },
 ];
