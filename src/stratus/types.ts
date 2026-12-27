@@ -21,6 +21,25 @@ export interface OutputRecord {
     rawData: Uint8Array;
 }
 
+/**
+ * A point in time: a `Date`, or nanoseconds since the Unix epoch as a `bigint`.
+ * The server stores nanoseconds and a `Date` holds only milliseconds.
+ */
+export type Time = Date | bigint;
+
+export interface TimedRecord extends OutputRecord {
+    /** The server's time when it wrote the record, rounded down to the millisecond. */
+    writtenAt: Date;
+    /** The same time in full: nanoseconds since the Unix epoch. */
+    writtenAtNs: bigint;
+}
+
+export interface TimePage {
+    records: TimedRecord[];
+    /** Pass as `token` to get the next page; `undefined` on the last one. */
+    nextToken: string | undefined;
+}
+
 export interface AddResult {
     addedRecords: Range;
     streamRecords: Range;
@@ -45,6 +64,17 @@ export interface CallOptions {
 
 export interface ServerCallOptions extends CallOptions {
     serverTimeoutMs?: number;
+}
+
+export interface FindByTimeOptions extends CallOptions {
+    /**
+     * The latest write time to return, itself included. Left out, every record
+     * since the start is returned. A `Date` is the start of its millisecond, so
+     * records written later within that millisecond are not included.
+     */
+    end?: Time;
+    /** `nextToken` of the previous page, sent with the same start, `end` and `topic`. */
+    token?: string;
 }
 
 export type ReadRangeOptions = ServerCallOptions;

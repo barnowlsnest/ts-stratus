@@ -5,6 +5,9 @@ import type {
     OutputRecord,
     Range,
     StreamInfo,
+    Time,
+    TimedRecord,
+    TimePage,
     Uint64,
 } from "./types.ts";
 
@@ -13,6 +16,11 @@ import type {
 export interface WireDuration {
     seconds: string;
     nanos: number;
+}
+
+export interface WireTimestamp {
+    seconds?: string;
+    nanos?: number;
 }
 
 export interface WireRange {
@@ -32,6 +40,10 @@ export interface WireOutputRecord {
     rawData?: Uint8Array;
 }
 
+export interface WireTimedRecord extends WireOutputRecord {
+    writtenAt?: WireTimestamp | null;
+}
+
 export interface WireInputRecord {
     dedupKey: string;
     rawData: Uint8Array;
@@ -49,6 +61,11 @@ export interface WireReadResponse {
     records?: WireOutputRecord[];
 }
 
+export interface WireFindByTimeResponse {
+    records?: WireTimedRecord[];
+    nextToken?: string;
+}
+
 export interface WireAddResponse {
     addedRecords?: WireRange | null;
     streamRecords?: WireRange | null;
@@ -63,6 +80,10 @@ export interface WireDeleteResponse {
 const MAX_UINT64 = 2n ** 64n - 1n;
 const NANOS_PER_MS = 1_000_000n;
 const MS_PER_SECOND = 1000n;
+const NANOS_PER_SECOND = NANOS_PER_MS * MS_PER_SECOND;
+// The times a google.protobuf.Timestamp can hold: years 1 to 9999.
+const MIN_TIMESTAMP_SECONDS = -62_135_596_800n;
+const MAX_TIMESTAMP_SECONDS = 253_402_300_799n;
 
 export function encodeUint64(value: Uint64, field: string): string {
     const asBigInt = typeof value === "bigint" ? value : safeInteger(value, field);
@@ -117,6 +138,49 @@ export function encodeDuration(milliseconds: number): WireDuration {
     };
 }
 
+// bigint division truncates toward zero. A Timestamp's nanos count forward from
+// its seconds even before 1970, so those times have to round down instead.
+function floorDivide(value: bigint, divisor: bigint): bigint {
+    const quotient = value / divisor;
+
+    return value % divisor < 0n ? quotient - 1n : quotient;
+}
+
+export function encodeTimestamp(time: Time, field: string): Required<WireTimestamp> {
+    if (time instanceof Date && Number.isNaN(time.getTime())) {
+        throw new RangeError(`${field} must be a valid Date`);
+    }
+
+    const total = time instanceof Date ? BigInt(time.getTime()) * NANOS_PER_MS : time;
+    const seconds = floorDivide(total, NANOS_PER_SECOND);
+
+    if (seconds < MIN_TIMESTAMP_SECONDS || seconds > MAX_TIMESTAMP_SECONDS) {
+        throw new RangeError(`${field} must be between the years 1 and 9999`);
+    }
+
+    return {
+        seconds: seconds.toString(),
+        nanos: Number(total - seconds * NANOS_PER_SECOND),
+    };
+}
+
+// The server reads a zero end as no end, which would return every record since
+// the start instead of the ones up to 1970.
+export function encodeEndTimestamp(time: Time): Required<WireTimestamp> {
+    const wire = encodeTimestamp(time, "end");
+
+    if (wire.seconds === "0" && wire.nanos === 0) {
+        throw new RangeError("end must not be the Unix epoch; leave it out for no end");
+    }
+
+    return wire;
+}
+
+/** Returns nanoseconds since the Unix epoch. */
+export function decodeTimestamp(wire: WireTimestamp): bigint {
+    return BigInt(wire.seconds ?? "0") * NANOS_PER_SECOND + BigInt(wire.nanos ?? 0);
+}
+
 export function decodeRange(wire: WireRange | null | undefined): Range {
     return {
         start: decodeUint64(wire?.start),
@@ -134,10 +198,35 @@ export function decodeStreamInfo(wire: WireStreamInfo | null | undefined): Strea
 }
 
 export function decodeRecords(wire: WireOutputRecord[] | undefined): OutputRecord[] {
-    return (wire ?? []).map((record) => ({
-        id: decodeUint64(record.id),
-        rawData: record.rawData ?? new Uint8Array(0),
-    }));
+    return (wire ?? []).map(decodeRecord);
+}
+
+function decodeRecord(wire: WireOutputRecord): OutputRecord {
+    return {
+        id: decodeUint64(wire.id),
+        rawData: wire.rawData ?? new Uint8Array(0),
+    };
+}
+
+function decodeTimedRecord(wire: WireTimedRecord): TimedRecord {
+    if (wire.writtenAt === undefined || wire.writtenAt === null) {
+        throw new Error(`stratus: record ${String(wire.id)} came without its write time`);
+    }
+
+    const writtenAtNs = decodeTimestamp(wire.writtenAt);
+
+    return {
+        ...decodeRecord(wire),
+        writtenAt: new Date(Number(floorDivide(writtenAtNs, NANOS_PER_MS))),
+        writtenAtNs,
+    };
+}
+
+export function decodeTimePage(wire: WireFindByTimeResponse): TimePage {
+    return {
+        records: (wire.records ?? []).map(decodeTimedRecord),
+        nextToken: wire.nextToken === "" ? undefined : wire.nextToken,
+    };
 }
 
 export function decodeAddResult(wire: WireAddResponse): AddResult {

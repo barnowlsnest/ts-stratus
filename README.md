@@ -95,6 +95,38 @@ const records = await client.readRange(range.start, range.end, orders);
   the client sends one extra `GetStreamInfo` before its first call with a topic, and rejects the call
   without sending it if the server has no topics.
 
+### Finding records by time
+
+`findByTime(start, options)` returns the records written from `start` to `end`, both included, in ID
+order, one page per call. Without `end` it returns every record since `start`. While `nextToken` is
+set, pass it as `token` with the same `start`, `end` and `topic` to get the next page:
+
+```ts
+const start = new Date("2026-01-02T09:00:00Z");
+const end = new Date("2026-01-02T10:00:00Z");
+let page = await client.findByTime(start, { end });
+
+for (;;) {
+  for (const record of page.records) {
+    console.log(record.id, record.writtenAt, record.rawData);
+  }
+  if (page.nextToken === undefined) break;
+  page = await client.findByTime(start, { end, token: page.nextToken });
+}
+```
+
+- The time is the server's, taken when it writes the record, not one the client supplies. The records
+  of one `add` share it, and it never goes back within a topic.
+- The server stores nanoseconds and a `Date` holds milliseconds. A record has both: `writtenAt` is a
+  `Date`, rounded down, and `writtenAtNs` is the exact time as a `bigint` of nanoseconds since the
+  Unix epoch. `start` and `end` take either form. Use `writtenAtNs` to end a search at a record:
+  its `writtenAt` can be earlier than the record itself, which would leave it out.
+- No records in the range is an empty page, not an error, and the call does not wait for new ones.
+  Records added after the first page are not returned.
+- `OUT_OF_RANGE` means the record the next page starts from was deleted; search again from the start.
+- Records from before the server stored write times are never returned.
+- Needs stratus v1.14.0 or newer; an older server fails with `UNIMPLEMENTED`.
+
 ### Server behavior to expect
 
 The client passes these through from the server unchanged:

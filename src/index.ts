@@ -6,6 +6,7 @@ export type {
     AddResult,
     CallOptions,
     DeleteResult,
+    FindByTimeOptions,
     InputRecord,
     OutputRecord,
     Range,
@@ -14,6 +15,9 @@ export type {
     StratusClient,
     StratusClientOptions,
     StreamInfo,
+    Time,
+    TimedRecord,
+    TimePage,
     TlsOptions,
     Uint64,
 } from "./stratus/index.ts";
