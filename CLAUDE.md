@@ -57,7 +57,11 @@ Consumers install from git (`github:barnowlsnest/ts-stratus#<commit>`); the pack
 
 ### Server behavior the client passes through
 
-`deleteUpTo(n)` removes records up to and including `n`; record `n` is deleted, so the operation can empty the stream. `readOffset(start, max)` yields nothing for a `max` of 1 and `max - 1` records when it catches up with the tail. `add` rejects records of 4 MiB or more. `readRange` rejects a zero `startId` or `endId`, and a range holding more than `StreamInfo.maxRangeRecords` records (default 128) once trimmed to the stream, with `INVALID_ARGUMENT`. See the README.
+`deleteUpTo(n)` removes the records before `n`; record `n` stays, so it cannot empty the stream. `readOffset(start, max)` yields nothing for a `max` of 1 and `max - 1` records when it catches up with the tail. `add` rejects records of 4 MiB or more. `readRange` rejects a zero `startId` or `endId`, and a range holding more than `StreamInfo.maxRangeRecords` records (default 128) once trimmed to the stream, with `INVALID_ARGUMENT`. See the README.
+
+### Topics
+
+A topic is a separate stream on the server, so `topic` is a field of every request and never of a record. It lives in `CallOptions`, and `toTopicRequest` in `client.ts` puts it on the wire (left out means `""`, the default stream); a new RPC must do the same, and must `await requireTopics(...)` before sending. A server before v1.11.0 silently ignores the topic and would use its default stream, so that guard probes once per client with a 128-byte name, which only a server with topics refuses. Names and limits are checked by the server only. `src/stratus/topic.test.ts` covers every method.
 
 ### Streaming
 

@@ -58,41 +58,44 @@ const LOADER_OPTIONS: protoLoader.Options = {
 
 export const DEFAULT_ADDRESS = process.env.STRATUS_ADDR ?? "localhost:8000";
 
-type EmptyRequest = Record<string, never>;
+/** Every request names its stream; an empty topic is the default one. */
+interface WireTopicRequest {
+    topic: string;
+}
 
 type UnaryCallback<Response> = (
     error: grpc.ServiceError | null,
     response?: Response,
 ) => void;
 
-interface WireAddRequest {
+interface WireAddRequest extends WireTopicRequest {
     records: WireInputRecord[];
 }
 
-interface WireReadRangeRequest {
+interface WireReadRangeRequest extends WireTopicRequest {
     startId: string;
     endId: string;
     timeout?: WireDuration;
 }
 
-interface WireReadOffsetRequest {
+interface WireReadOffsetRequest extends WireTopicRequest {
     startId: string;
     maxRecords: string;
     timeout?: WireDuration;
 }
 
-interface WireDeleteRequest {
+interface WireDeleteRequest extends WireTopicRequest {
     endId: string;
 }
 
 interface StreamServiceClient extends grpc.Client {
     GetStreamInfo(
-        request: EmptyRequest,
+        request: WireTopicRequest,
         options: grpc.CallOptions,
         callback: UnaryCallback<WireGetStreamInfoResponse>,
     ): grpc.ClientUnaryCall;
     ReconcileCache(
-        request: EmptyRequest,
+        request: WireTopicRequest,
         options: grpc.CallOptions,
         callback: UnaryCallback<WireReconcileCacheResponse>,
     ): grpc.ClientUnaryCall;
@@ -180,6 +183,7 @@ export interface StratusClient {
         maxRecords: Uint64,
         options?: ReadOffsetOptions,
     ): AsyncGenerator<OutputRecord, void>;
+    /** Deletes every record before `endId`. The record at `endId` stays, as the stream's first. */
     deleteUpTo(endId: Uint64, options?: CallOptions): Promise<DeleteResult>;
     close(): void;
 }
@@ -208,6 +212,44 @@ function toCallOptions(options: CallOptions | undefined): grpc.CallOptions {
     const deadlineMs = options?.deadlineMs;
 
     return deadlineMs === undefined ? {} : { deadline: Date.now() + deadlineMs };
+}
+
+function toTopicRequest(options: CallOptions | undefined): WireTopicRequest {
+    return { topic: options?.topic ?? "" };
+}
+
+// Longer than the 127 bytes a server with topics allows, so it always refuses
+// this name and creates nothing.
+const UNSUPPORTED_TOPIC_NAME = "x".repeat(128);
+
+// A server from before topics drops the unknown field and runs the call on its
+// only stream, so a delete meant for a topic would delete from the default one.
+// Ask it first, with a read-only call, and send nothing if it has no topics.
+function createTopicGuard(
+    client: StreamServiceClient,
+): (request: WireTopicRequest, options: grpc.CallOptions) => Promise<void> {
+    let supported = false;
+
+    return async (request, options) => {
+        if (request.topic === "" || supported) {
+            return;
+        }
+
+        try {
+            await callUnary<WireGetStreamInfoResponse>((callback) => {
+                client.GetStreamInfo({ topic: UNSUPPORTED_TOPIC_NAME }, options, callback);
+            });
+        } catch (error) {
+            if ((error as Partial<grpc.ServiceError>).code !== grpc.status.INVALID_ARGUMENT) {
+                throw error;
+            }
+
+            supported = true;
+            return;
+        }
+
+        throw new Error("stratus: the server does not support topics (needs stratus v1.11.0 or newer)");
+    };
 }
 
 function resolveCredentials(options: StratusClientOptions): grpc.ChannelCredentials {
@@ -275,18 +317,28 @@ export function createStratusClient(
         },
     );
 
+    const requireTopics = createTopicGuard(client);
+
     return {
         async getStreamInfo(callOptions) {
+            const request = toTopicRequest(callOptions);
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
             const response = await callUnary<WireGetStreamInfoResponse>((callback) => {
-                client.GetStreamInfo({}, toCallOptions(callOptions), callback);
+                client.GetStreamInfo(request, grpcOptions, callback);
             });
 
             return decodeStreamInfo(response.info);
         },
 
         async reconcileCache(callOptions) {
+            const request = toTopicRequest(callOptions);
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
             const response = await callUnary<WireReconcileCacheResponse>((callback) => {
-                client.ReconcileCache({}, toCallOptions(callOptions), callback);
+                client.ReconcileCache(request, grpcOptions, callback);
             });
 
             return decodeRange(response.range);
@@ -297,12 +349,15 @@ export function createStratusClient(
                 throw new Error("stratus: add requires at least one record");
             }
 
+            const request: WireAddRequest = {
+                ...toTopicRequest(callOptions),
+                records: records.map(encodeInputRecord),
+            };
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
             const response = await callUnary<WireAddResponse>((callback) => {
-                client.Add(
-                    { records: records.map(encodeInputRecord) },
-                    toCallOptions(callOptions),
-                    callback,
-                );
+                client.Add(request, grpcOptions, callback);
             });
 
             return decodeAddResult(response);
@@ -310,6 +365,7 @@ export function createStratusClient(
 
         async readRange(startId, endId, callOptions) {
             const request: WireReadRangeRequest = {
+                ...toTopicRequest(callOptions),
                 startId: encodeUint64(startId, "startId"),
                 endId: encodeUint64(endId, "endId"),
             };
@@ -318,8 +374,11 @@ export function createStratusClient(
                 request.timeout = encodeDuration(callOptions.serverTimeoutMs);
             }
 
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
             const response = await callUnary<WireReadResponse>((callback) => {
-                client.ReadRange(request, toCallOptions(callOptions), callback);
+                client.ReadRange(request, grpcOptions, callback);
             });
 
             return decodeRecords(response.records);
@@ -327,6 +386,7 @@ export function createStratusClient(
 
         async *readOffset(startId, maxRecords, callOptions) {
             const request: WireReadOffsetRequest = {
+                ...toTopicRequest(callOptions),
                 startId: encodeUint64(startId, "startId"),
                 maxRecords: encodeUint64(maxRecords, "maxRecords"),
             };
@@ -335,7 +395,10 @@ export function createStratusClient(
                 request.timeout = encodeDuration(callOptions.serverTimeoutMs);
             }
 
-            const stream = client.ReadOffset(request, toCallOptions(callOptions));
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
+            const stream = client.ReadOffset(request, grpcOptions);
             // Readable's own asyncIterator signature widens the element to `any`,
             // so re-narrow it before iterating.
             const responses: AsyncIterable<WireReadResponse> = stream;
@@ -350,12 +413,15 @@ export function createStratusClient(
         },
 
         async deleteUpTo(endId, callOptions) {
+            const request: WireDeleteRequest = {
+                ...toTopicRequest(callOptions),
+                endId: encodeUint64(endId, "endId"),
+            };
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
             const response = await callUnary<WireDeleteResponse>((callback) => {
-                client.Delete(
-                    { endId: encodeUint64(endId, "endId") },
-                    toCallOptions(callOptions),
-                    callback,
-                );
+                client.Delete(request, grpcOptions, callback);
             });
 
             return decodeDeleteResult(response);

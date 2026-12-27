@@ -34,6 +34,13 @@ export interface DeleteResult {
 
 export interface CallOptions {
     deadlineMs?: number;
+    /**
+     * The stream to call: each topic has its own records, IDs and dedup keys.
+     * Left out or empty is the default stream. The first `add` to a topic
+     * creates it; any other call on an unknown topic fails with `NOT_FOUND`.
+     * Needs stratus v1.11.0; on an older server the call is refused, not sent.
+     */
+    topic?: string;
 }
 
 export interface ServerCallOptions extends CallOptions {

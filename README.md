@@ -73,11 +73,34 @@ try {
 }
 ```
 
+### Topics
+
+A topic is a separate stream on the same server, with its own records, IDs (from 1), dedup keys and
+cache. Every method takes a `topic` in its options; left out or empty, it is the default stream:
+
+```ts
+const orders = { topic: "orders" };
+
+await client.add([{ dedupKey: 1n, rawData: new TextEncoder().encode("hi") }], orders);
+const { range } = await client.getStreamInfo(orders);
+const records = await client.readRange(range.start, range.end, orders);
+```
+
+- The first `add` to a topic creates it. Every other method fails with `NOT_FOUND` on a topic that
+  does not exist.
+- A name is at most 127 bytes; a longer one is `INVALID_ARGUMENT`.
+- The server caps the number of named topics (`max_topics`, default 64). An `add` that would create
+  one more fails with `RESOURCE_EXHAUSTED`.
+- Topics need stratus v1.11.0 or newer. An older server would run the call on its default stream, so
+  the client sends one extra `GetStreamInfo` before its first call with a topic, and rejects the call
+  without sending it if the server has no topics.
+
 ### Server behavior to expect
 
 The client passes these through from the server unchanged:
 
-- `deleteUpTo(n)` removes the records up to and including `n`. Record `n` is deleted, so the resulting stream starts after it and the operation can empty a stream.
+- `deleteUpTo(n)` removes the records before `n`. Record `n` stays and becomes the first one, so it
+  cannot empty a stream. An `n` outside the stream's range is `OUT_OF_RANGE`.
 - `readOffset(start, max)` yields nothing for a `max` of `1`, and yields `max - 1` records when it
   catches up with the tail. To get exactly `n` while tailing, ask for `n + 1` and `break` after `n`.
 - `add` rejects a record of 4 MiB or more, from gRPC's default receive limit on the server.
