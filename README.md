@@ -4,7 +4,7 @@ TypeScript client for [barnowlsnest/stratus](https://github.com/barnowlsnest/str
 
 ## Requirements
 
-Node.js 22.18 or newer (pinned to 24 in `.nvmrc`).
+Node.js 24.21 or newer (pinned to 24 in `.nvmrc`).
 
 ```bash
 nvm use

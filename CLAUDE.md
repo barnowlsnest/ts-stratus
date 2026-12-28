@@ -9,7 +9,7 @@ A TypeScript client for the [stratus](https://github.com/barnowlsnest/stratus) g
 ## Commands
 
 ```bash
-nvm use && npm install     # Node >=22.18 required, pinned to 24 in .nvmrc
+nvm use && npm install     # Node >=24.21 required, pinned to 24 in .nvmrc
 
 npm test                   # runs src/**/*.test.ts with Node's built-in test runner
 npm run test:watch         # same, in watch mode
