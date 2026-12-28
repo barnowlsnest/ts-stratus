@@ -127,6 +127,51 @@ for (;;) {
 - Records from before the server stored write times are never returned.
 - Needs stratus v1.14.0 or newer; an older server fails with `UNIMPLEMENTED`.
 
+### Consumer groups
+
+A consumer group is a name under which one or more consumers read a topic together. The server gives
+each record to one of them and stores what they acknowledged, so the group continues where it was
+after a restart. `readGroup` joins the group, creating it if there is none, and yields the records in
+batches, as the server sends them:
+
+```ts
+const options = { topic: "orders", maxUnacked: 32, ackTimeoutMs: 30_000 };
+
+for await (const records of client.readGroup("workers", options)) {
+  for (const record of records) {
+    console.log(record.id, record.rawData);
+  }
+  await client.ackGroup("workers", records.map(({ id }) => id), { topic: "orders" });
+}
+```
+
+| Method | What it does |
+| --- | --- |
+| `readGroup(group, { maxUnacked, ackTimeoutMs, startId })` | Joins the group and yields batches of records until the loop ends |
+| `ackGroup(group, ids)` | Marks records as processed; resolves once that is stored |
+| `nackGroup(group, ids, { delayMs })` | Gives records back, to be delivered again, after a delay of up to 24h if set |
+| `listGroups()` | Position, lag, held, delayed and acked-ahead records, members and removed records of each group |
+| `setGroupPosition(group, nextId)` | Chooses the next record the group gets |
+| `deleteGroup(group)` | Deletes the group |
+| `listTopics()` | The names of all topics; the default one is `""` |
+
+All but `listTopics` take a `topic`; a group belongs to one topic.
+
+- `maxUnacked` is the most records this consumer holds at once. `ackTimeoutMs` is how long it may hold
+  one, counted from when the server hands it out, so it includes the wait behind records received with
+  it. After that the read fails with `ABORTED`. The client does not join again by itself.
+- Leaving the loop with `break` leaves the group. Records it had not acknowledged, on a `break` or an
+  error, go to other consumers.
+- Delivery is at least once, so processing a record twice must do no harm. Order is kept only with one
+  consumer, and only while no record is delivered again.
+- `startId` is where a new group starts, the topic's first record when left out. It is ignored for a
+  group that exists.
+- `setGroupPosition` and `deleteGroup` fail with `FAILED_PRECONDITION` while the group has consumers.
+- These methods need stratus v1.15.0 or newer; an older server fails with `UNIMPLEMENTED`.
+
+The [stratus README](https://github.com/barnowlsnest/stratus#consumer-groups) covers the limits and how
+records are shared.
+
 ### Server behavior to expect
 
 The client passes these through from the server unchanged:

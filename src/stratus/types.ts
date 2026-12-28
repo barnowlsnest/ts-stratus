@@ -51,6 +51,23 @@ export interface DeleteResult {
     streamRecords: Range;
 }
 
+export interface GroupInfo {
+    name: string;
+    /** The last ID the group is done with, all before it included. */
+    position: bigint;
+    /** Records after `position` that are not acked, held ones included. */
+    lag: bigint;
+    /** Records the members hold. */
+    held: bigint;
+    /** Records waiting out the delay of a nack. */
+    delayed: bigint;
+    /** Acked records after `position`, which waits for an earlier one. */
+    ackedAhead: bigint;
+    members: bigint;
+    /** Records removed from the topic before the group acked them. */
+    removedRecords: bigint;
+}
+
 export interface CallOptions {
     deadlineMs?: number;
     /**
@@ -75,6 +92,30 @@ export interface FindByTimeOptions extends CallOptions {
     end?: Time;
     /** `nextToken` of the previous page, sent with the same start, `end` and `topic`. */
     token?: string;
+}
+
+/** Listing topics is the one call that is not made on a topic. */
+export type ListTopicsOptions = Omit<CallOptions, "topic">;
+
+export interface ReadGroupOptions extends CallOptions {
+    /** The most records this member holds at once. */
+    maxUnacked: Uint64;
+    /**
+     * How long this member may hold a record, counted from when the server hands
+     * it out. After that the read fails with `ABORTED` and all it holds goes to
+     * other members.
+     */
+    ackTimeoutMs: number;
+    /**
+     * The first record a new group gets; left out or 0 is the first in the
+     * topic. The server ignores it when the group exists.
+     */
+    startId?: Uint64;
+}
+
+export interface NackGroupOptions extends CallOptions {
+    /** How long to wait before the records are delivered again, at most 24h. Left out is no delay. */
+    delayMs?: number;
 }
 
 export type ReadRangeOptions = ServerCallOptions;

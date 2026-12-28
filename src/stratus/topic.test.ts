@@ -101,6 +101,12 @@ before(async () => {
     server.addService(service, {
         Add: add,
         ReadOffset: readOffset,
+        ReadGroup: readOffset,
+        AckGroup: onTopic(() => ({})),
+        NackGroup: onTopic(() => ({})),
+        ListGroups: onTopic(() => ({ groups: [] })),
+        SetGroupPosition: onTopic(() => ({})),
+        DeleteGroup: onTopic(() => ({})),
         FindByTime: onTopic(() => ({ records: [] })),
         ReadRange: onTopic((records) => ({ records })),
         Delete: onTopic((records) => ({ deletedRecords: rangeOf(records), streamRecords: rangeOf([]) })),
@@ -156,6 +162,15 @@ async function tail(options: CallOptions): Promise<OutputRecord[]> {
     return records;
 }
 
+async function readGroup(options: CallOptions): Promise<OutputRecord[]> {
+    const records: OutputRecord[] = [];
+    for await (const batch of client.readGroup("workers", { ...options, maxUnacked: 1n, ackTimeoutMs: 1_000 })) {
+        records.push(...batch);
+    }
+
+    return records;
+}
+
 const calls: { name: string; call: (options: CallOptions) => Promise<unknown> }[] = [
     { name: "getStreamInfo", call: (options) => client.getStreamInfo(options) },
     { name: "reconcileCache", call: (options) => client.reconcileCache(options) },
@@ -164,6 +179,12 @@ const calls: { name: string; call: (options: CallOptions) => Promise<unknown> }[
     { name: "findByTime", call: (options) => client.findByTime(1n, options) },
     { name: "readOffset", call: tail },
     { name: "deleteUpTo", call: (options) => client.deleteUpTo(1n, options) },
+    { name: "readGroup", call: readGroup },
+    { name: "ackGroup", call: (options) => client.ackGroup("workers", [1n], options) },
+    { name: "nackGroup", call: (options) => client.nackGroup("workers", [1n], options) },
+    { name: "listGroups", call: (options) => client.listGroups(options) },
+    { name: "setGroupPosition", call: (options) => client.setGroupPosition("workers", 1n, options) },
+    { name: "deleteGroup", call: (options) => client.deleteGroup("workers", options) },
 ];
 
 for (const { name, call } of calls) {

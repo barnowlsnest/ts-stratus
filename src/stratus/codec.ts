@@ -1,6 +1,7 @@
 import type {
     AddResult,
     DeleteResult,
+    GroupInfo,
     InputRecord,
     OutputRecord,
     Range,
@@ -77,6 +78,25 @@ export interface WireDeleteResponse {
     streamRecords?: WireRange | null;
 }
 
+export interface WireListTopicsResponse {
+    topics?: string[];
+}
+
+export interface WireGroupInfo {
+    name?: string;
+    position?: string;
+    lag?: string;
+    held?: string;
+    delayed?: string;
+    ackedAhead?: string;
+    members?: string;
+    removedRecords?: string;
+}
+
+export interface WireListGroupsResponse {
+    groups?: WireGroupInfo[];
+}
+
 const MAX_UINT64 = 2n ** 64n - 1n;
 const NANOS_PER_MS = 1_000_000n;
 const MS_PER_SECOND = 1000n;
@@ -123,10 +143,10 @@ export function decodeUint64(value: string | undefined): bigint {
     return asBigInt;
 }
 
-export function encodeDuration(milliseconds: number): WireDuration {
+export function encodeDuration(milliseconds: number, field = "timeout"): WireDuration {
     if (!Number.isFinite(milliseconds) || milliseconds < 0) {
         throw new RangeError(
-            `timeout must be a non-negative number of milliseconds, got ${String(milliseconds)}`,
+            `${field} must be a non-negative number of milliseconds, got ${String(milliseconds)}`,
         );
     }
 
@@ -242,6 +262,19 @@ export function decodeDeleteResult(wire: WireDeleteResponse): DeleteResult {
         deletedRecords: decodeRange(wire.deletedRecords),
         streamRecords: decodeRange(wire.streamRecords),
     };
+}
+
+export function decodeGroups(wire: WireGroupInfo[] | undefined): GroupInfo[] {
+    return (wire ?? []).map((group) => ({
+        name: group.name ?? "",
+        position: decodeUint64(group.position),
+        lag: decodeUint64(group.lag),
+        held: decodeUint64(group.held),
+        delayed: decodeUint64(group.delayed),
+        ackedAhead: decodeUint64(group.ackedAhead),
+        members: decodeUint64(group.members),
+        removedRecords: decodeUint64(group.removedRecords),
+    }));
 }
 
 export function encodeInputRecord(record: InputRecord): WireInputRecord {
