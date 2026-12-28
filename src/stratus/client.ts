@@ -7,6 +7,7 @@ import * as protoLoader from "@grpc/proto-loader";
 import {
     decodeAddResult,
     decodeDeleteResult,
+    decodeGroups,
     decodeRange,
     decodeRecords,
     decodeStreamInfo,
@@ -24,6 +25,8 @@ import type {
     WireFindByTimeResponse,
     WireGetStreamInfoResponse,
     WireInputRecord,
+    WireListGroupsResponse,
+    WireListTopicsResponse,
     WireReadResponse,
     WireReconcileCacheResponse,
     WireTimestamp,
@@ -33,9 +36,13 @@ import type {
     CallOptions,
     DeleteResult,
     FindByTimeOptions,
+    GroupInfo,
     InputRecord,
+    ListTopicsOptions,
+    NackGroupOptions,
     OutputRecord,
     Range,
+    ReadGroupOptions,
     ReadOffsetOptions,
     ReadRangeOptions,
     StreamInfo,
@@ -102,6 +109,29 @@ interface WireDeleteRequest extends WireTopicRequest {
     endId: string;
 }
 
+interface WireGroupRequest extends WireTopicRequest {
+    group: string;
+}
+
+interface WireReadGroupRequest extends WireGroupRequest {
+    startId: string;
+    maxUnacked: string;
+    ackTimeout: WireDuration;
+}
+
+interface WireAckGroupRequest extends WireGroupRequest {
+    ids: string[];
+}
+
+interface WireNackGroupRequest extends WireGroupRequest {
+    ids: string[];
+    delay?: WireDuration;
+}
+
+interface WireSetGroupPositionRequest extends WireGroupRequest {
+    nextId: string;
+}
+
 interface StreamServiceClient extends grpc.Client {
     GetStreamInfo(
         request: WireTopicRequest,
@@ -137,6 +167,40 @@ interface StreamServiceClient extends grpc.Client {
         request: WireReadOffsetRequest,
         options: grpc.CallOptions,
     ): grpc.ClientReadableStream<WireReadResponse>;
+    ListTopics(
+        request: object,
+        options: grpc.CallOptions,
+        callback: UnaryCallback<WireListTopicsResponse>,
+    ): grpc.ClientUnaryCall;
+    ReadGroup(
+        request: WireReadGroupRequest,
+        options: grpc.CallOptions,
+    ): grpc.ClientReadableStream<WireReadResponse>;
+    AckGroup(
+        request: WireAckGroupRequest,
+        options: grpc.CallOptions,
+        callback: UnaryCallback<object>,
+    ): grpc.ClientUnaryCall;
+    NackGroup(
+        request: WireNackGroupRequest,
+        options: grpc.CallOptions,
+        callback: UnaryCallback<object>,
+    ): grpc.ClientUnaryCall;
+    ListGroups(
+        request: WireTopicRequest,
+        options: grpc.CallOptions,
+        callback: UnaryCallback<WireListGroupsResponse>,
+    ): grpc.ClientUnaryCall;
+    SetGroupPosition(
+        request: WireSetGroupPositionRequest,
+        options: grpc.CallOptions,
+        callback: UnaryCallback<object>,
+    ): grpc.ClientUnaryCall;
+    DeleteGroup(
+        request: WireGroupRequest,
+        options: grpc.CallOptions,
+        callback: UnaryCallback<object>,
+    ): grpc.ClientUnaryCall;
 }
 
 type StreamServiceConstructor = new (
@@ -210,6 +274,37 @@ export interface StratusClient {
     ): AsyncGenerator<OutputRecord, void>;
     /** Deletes every record before `endId`. The record at `endId` stays, as the stream's first. */
     deleteUpTo(endId: Uint64, options?: CallOptions): Promise<DeleteResult>;
+    /**
+     * Returns the names of all topics, sorted; the default one is `""`. This and
+     * the group methods need stratus v1.15.0; an older server fails with
+     * `UNIMPLEMENTED`.
+     */
+    listTopics(options?: ListTopicsOptions): Promise<string[]>;
+    /**
+     * Joins a consumer group, creating it if there is none, and yields each batch
+     * of records as the server sends it. Each record goes to one member; pass its
+     * ID to `ackGroup` once processed, or to `nackGroup` to give it back. `break`
+     * leaves the group, and records not acked by then go to other members, so a
+     * record may arrive more than once.
+     */
+    readGroup(group: string, options: ReadGroupOptions): AsyncGenerator<OutputRecord[], void>;
+    /**
+     * Marks records as processed, all of `ids` or none, and resolves once the
+     * server has stored that. Acking a record again changes nothing, so a failed
+     * call can be repeated.
+     */
+    ackGroup(group: string, ids: Uint64[], options?: CallOptions): Promise<void>;
+    /** Gives records back to the group, to be delivered again. */
+    nackGroup(group: string, ids: Uint64[], options?: NackGroupOptions): Promise<void>;
+    /** Describes the consumer groups of a topic, sorted by name. */
+    listGroups(options?: CallOptions): Promise<GroupInfo[]>;
+    /**
+     * Makes `nextId` the next record the group gets. Fails with
+     * `FAILED_PRECONDITION` while the group has members.
+     */
+    setGroupPosition(group: string, nextId: Uint64, options?: CallOptions): Promise<void>;
+    /** Deletes a group. Fails with `FAILED_PRECONDITION` while the group has members. */
+    deleteGroup(group: string, options?: CallOptions): Promise<void>;
     close(): void;
 }
 
@@ -471,6 +566,106 @@ export function createStratusClient(
             });
 
             return decodeDeleteResult(response);
+        },
+
+        async listTopics(callOptions) {
+            const response = await callUnary<WireListTopicsResponse>((callback) => {
+                client.ListTopics({}, toCallOptions(callOptions), callback);
+            });
+
+            return response.topics ?? [];
+        },
+
+        async *readGroup(group, callOptions) {
+            const request: WireReadGroupRequest = {
+                ...toTopicRequest(callOptions),
+                group,
+                startId: encodeUint64(callOptions.startId ?? 0n, "startId"),
+                maxUnacked: encodeUint64(callOptions.maxUnacked, "maxUnacked"),
+                ackTimeout: encodeDuration(callOptions.ackTimeoutMs, "ackTimeoutMs"),
+            };
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
+            const stream = client.ReadGroup(request, grpcOptions);
+            const responses: AsyncIterable<WireReadResponse> = stream;
+
+            try {
+                for await (const response of responses) {
+                    yield decodeRecords(response.records);
+                }
+            } finally {
+                stream.cancel();
+            }
+        },
+
+        async ackGroup(group, ids, callOptions) {
+            const request: WireAckGroupRequest = {
+                ...toTopicRequest(callOptions),
+                group,
+                ids: ids.map((id) => encodeUint64(id, "ids")),
+            };
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
+            await callUnary<object>((callback) => {
+                client.AckGroup(request, grpcOptions, callback);
+            });
+        },
+
+        async nackGroup(group, ids, callOptions) {
+            const request: WireNackGroupRequest = {
+                ...toTopicRequest(callOptions),
+                group,
+                ids: ids.map((id) => encodeUint64(id, "ids")),
+            };
+
+            if (callOptions?.delayMs !== undefined) {
+                request.delay = encodeDuration(callOptions.delayMs, "delayMs");
+            }
+
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
+            await callUnary<object>((callback) => {
+                client.NackGroup(request, grpcOptions, callback);
+            });
+        },
+
+        async listGroups(callOptions) {
+            const request = toTopicRequest(callOptions);
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
+            const response = await callUnary<WireListGroupsResponse>((callback) => {
+                client.ListGroups(request, grpcOptions, callback);
+            });
+
+            return decodeGroups(response.groups);
+        },
+
+        async setGroupPosition(group, nextId, callOptions) {
+            const request: WireSetGroupPositionRequest = {
+                ...toTopicRequest(callOptions),
+                group,
+                nextId: encodeUint64(nextId, "nextId"),
+            };
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
+            await callUnary<object>((callback) => {
+                client.SetGroupPosition(request, grpcOptions, callback);
+            });
+        },
+
+        async deleteGroup(group, callOptions) {
+            const request: WireGroupRequest = { ...toTopicRequest(callOptions), group };
+            const grpcOptions = toCallOptions(callOptions);
+            await requireTopics(request, grpcOptions);
+
+            await callUnary<object>((callback) => {
+                client.DeleteGroup(request, grpcOptions, callback);
+            });
         },
 
         close() {
